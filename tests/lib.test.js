@@ -33,12 +33,12 @@ test('vite project with api address', async () => {
   const p = await detectFrontend(folder({
     'package.json': { scripts: { build: 'tsc -b && vite build' }, dependencies: { react: '19' }, devDependencies: { vite: '^7' } },
     'package-lock.json': '{}', '.env': 'VITE_API_URL="http://localhost:8000/api"\nSECRET=x\nVITE_NAME=Shop # c',
-    'src/a.jsx': "fetch('http://127.0.0.1:8000/api/x'); import.meta.env.VITE_BACKEND_URL; import.meta.env.VITE_API_KEY; const u = 'https://old.example.com/shop/api/items'",
+    'src/a.jsx': "fetch('http://127.0.0.1:8000/api/x'); fetch('http://127.0.0.1:8787/print'); import.meta.env.VITE_BACKEND_URL; import.meta.env.VITE_API_KEY; const u = 'https://old.example.com/shop/api/items'",
   }));
   assert.equal(p.label, 'React (Vite)');
   assert.deepEqual(p.env, { VITE_API_URL: 'http://localhost:8000/api', VITE_NAME: 'Shop', VITE_BACKEND_URL: '' });
   assert.deepEqual(buildEnv(p.env, 'https://a.lk/backend'), { VITE_API_URL: 'https://a.lk/backend/api', VITE_NAME: 'Shop', VITE_BACKEND_URL: 'https://a.lk/backend' });
-  assert.deepEqual(p.urls.map((u) => [u.url, u.local]), [['http://127.0.0.1:8000', true], ['https://old.example.com/shop', false]]);
+  assert.deepEqual(p.urls.map((u) => [u.url, u.local]), [['http://127.0.0.1:8000', true], ['http://127.0.0.1:8787', false], ['https://old.example.com/shop', false]]);
   assert.equal(buildCommand(p, 'https://a.lk/shop'), 'npm run build -- --base=/shop/');
   assert.equal(buildCommand(p, 'https://a.lk'), 'npm run build');
   assert.equal(backendPart('http://localhost/x/public/api'), 'http://localhost/x/public');
@@ -57,6 +57,7 @@ test('laravel backend', async () => {
     'composer.lock': { packages: [{ require: { php: '>=8.2' } }, { require: { php: '^7.2 || ^8.0' } }] }, 'database/migrations/1.php': '',
   }));
   assert.deepEqual([p.type, p.label, p.phpMin, p.phpDefault, p.migrations, p.npmBuild], ['laravel', 'Laravel 12', '8.2', '8.3', true, false]);
+  assert.equal((await detectBackend(folder({ artisan: '', 'composer.json': { require: { 'laravel/framework': '^10.0' } } }))).addIndex, true);
   await assert.rejects(detectBackend(folder({ 'package.json': {}, 'index.js': '' })), /not a PHP backend/);
 });
 

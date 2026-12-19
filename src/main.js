@@ -1,6 +1,7 @@
 import '@fontsource-variable/bricolage-grotesque';
 import './style.css';
 import deploySh from './pipeline/deploy.sh?raw';
+import laravelIndex from './pipeline/laravel-index.php?raw';
 import serverPhp from './pipeline/server.php?raw';
 import { pickFolder, projectRoots, subFolder, filesToPush } from './lib/files.js';
 import { detectFrontend, detectBackend, buildEnv, envText, parseEnv } from './lib/detect.js';
@@ -74,6 +75,7 @@ function foldersStep() {
       box.replaceChildren(...[
         p && h('div', { className: 'found' }, h('b', {}, p.info.label), `${p.name} · ${p.files.length} files`),
         p && skippedText(p.skipped),
+        ...(p ? p.info.notes.map((t) => note(t)) : []),
         extra,
       ].filter(Boolean));
     };
@@ -267,7 +269,7 @@ function makeFiles(kind) {
   const own = (path, text, executable) => ({ path, bytes: new TextEncoder().encode(text), executable });
   return {
     workflow,
-    files: [...files, own('.github/workflows/deploy.yml', workflow), own('.github/deploy/deploy.sh', deploySh, true), own('.github/deploy/server.php', serverPhp)],
+    files: [...files, ...(info.addIndex ? [own('public/index.php', laravelIndex)] : []), own('.github/workflows/deploy.yml', workflow), own('.github/deploy/deploy.sh', deploySh, true), own('.github/deploy/server.php', serverPhp)],
   };
 }
 

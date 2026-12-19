@@ -31,6 +31,9 @@ export function parseEnv(text) {
 const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(?=[:/]|$)/;
 export const isLocalUrl = (u) => LOCAL.test(u);
 
+/** Ports where a local PHP backend usually runs. Others can be a program on the user's own computer (a printer or scale agent). */
+export const isLocalBackend = (u) => isLocalUrl(u) && /^(80|8000|8001|8080|8888)?$/.test(new URL(u).port);
+
 /** "http://localhost:8000/api/login" -> "http://localhost:8000" (the part that is the backend) */
 export function backendPart(url) {
   const m = url.match(/^(https?:\/\/[^/]+)(\/.*)?$/);
@@ -104,7 +107,7 @@ async function findUrls(files) {
       found.set(base, (found.get(base) ?? 0) + 1);
     }
   }
-  return [...found].map(([url, count]) => ({ url, count, local: isLocalUrl(url) })).sort((a, b) => b.count - a.count);
+  return [...found].map(([url, count]) => ({ url, count, local: isLocalBackend(url) })).sort((a, b) => b.count - a.count);
 }
 
 /** Address settings that the code uses but no .env file sets */
@@ -180,7 +183,8 @@ export async function detectBackend(files) {
       if (/@vite\b|\bmix\(/.test(await (await f.read()).text())) { npmBuild = true; break; }
     }
   }
-  if (laravel && !r.has('public/index.php')) throw new Error('public/index.php is missing in this Laravel project.');
+  const addIndex = laravel && !r.has('public/index.php');
+  if (addIndex) notes.push('This project has no public/index.php, so the standard Laravel one is added. Files outside this folder are not deployed.');
   return {
     kind: 'backend',
     type: laravel ? 'laravel' : 'php',
@@ -188,6 +192,7 @@ export async function detectBackend(files) {
     composer: r.has('composer.json'),
     lock: ['pnpm-lock.yaml', 'yarn.lock', 'package-lock.json'].find(r.has) ?? null,
     npmBuild,
+    addIndex,
     migrations: laravel && files.some((f) => /^database\/migrations\/.+\.php$/.test(f.path)),
     phpMin: fits[0] ?? '',
     phpDefault: fits.includes('8.3') ? '8.3' : fits[0] ?? '8.3',
