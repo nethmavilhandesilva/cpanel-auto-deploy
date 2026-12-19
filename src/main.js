@@ -2,6 +2,7 @@ import '@fontsource-variable/bricolage-grotesque';
 import './style.css';
 import deploySh from './pipeline/deploy.sh?raw';
 import laravelIndex from './pipeline/laravel-index.php?raw';
+import pathsJs from './pipeline/paths.mjs?raw';
 import serverPhp from './pipeline/server.php?raw';
 import { pickFolder, projectRoots, subFolder, filesToPush } from './lib/files.js';
 import { detectFrontend, detectBackend, buildEnv, envText, parseEnv } from './lib/detect.js';
@@ -11,10 +12,10 @@ import { newKey, finishFromBrowser } from './lib/server.js';
 
 const KINDS = ['frontend', 'backend'];
 const TITLE = { frontend: 'Frontend', backend: 'Backend' };
-const SAVED = ['frontendRepo', 'backendRepo', 'domain', 'server', 'ftpUser', 'frontendDir', 'backendDir', 'dbHost', 'dbName', 'dbUser'];   // never passwords
+const SAVED = ['frontendRepo', 'backendRepo', 'domain', 'server', 'ftpUser', 'frontendFolder', 'backendFolder', 'frontendFolderFor', 'backendFolderFor', 'dbHost', 'dbName', 'dbUser'];   // never passwords
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const form = { frontendDir: 'public_html', backendDir: 'public_html/backend', dbHost: 'localhost', migrate: true, useEnv: true };
+const form = { dbHost: 'localhost', migrate: true, useEnv: true };
 try {
   const old = JSON.parse(localStorage.getItem('cpd') ?? '{}');
   for (const k of SAVED) if (typeof old[k] === 'string' && old[k]) form[k] = old[k];
@@ -45,12 +46,13 @@ function h(tag, props = {}, ...children) {
 const note = (text, level = 'warn') => h('div', { className: `note ${level}`, role: level === 'bad' ? 'alert' : undefined }, text);
 const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
 
-function field(key, label, { hint, type = 'text', placeholder, required = true, oninput } = {}) {
-  return h('label', { className: 'field' }, h('span', {}, label),
-    h('input', {
+function field(key, label, { hint, type = 'text', placeholder, required = true, oninput, prefix } = {}) {
+  const input = h('input', {
       type, placeholder, required, name: key, value: form[key] ?? '', autocomplete: type === 'password' ? 'new-password' : 'off', spellcheck: false, autocapitalize: 'off',
       oninput: (e) => { form[key] = type === 'password' ? e.target.value : e.target.value.trim(); oninput?.(); },
-    }),
+  });
+  return h('label', { className: 'field' }, h('span', {}, label),
+    prefix ? h('span', { className: 'prefixed' }, h('span', {}, prefix), input) : input,
     hint && h('span', { className: 'hint' }, hint));
 }
 const check = (checked, text, onchange) => h('label', { className: 'check' }, h('input', { type: 'checkbox', checked, onchange: (e) => onchange(e.target.checked) }), h('span', {}, text));
@@ -74,6 +76,7 @@ function foldersStep() {
       const p = projects[kind];
       box.replaceChildren(...[
         p && h('div', { className: 'found' }, h('b', {}, p.info.label), `${p.name} · ${p.files.length} files`),
+        p && h('div', { className: 'found' }, h('b', {}, 'Pipeline'), pipelineText(p.skipped['old pipelines'])),
         p && skippedText(p.skipped),
         ...(p ? p.info.notes.map((t) => note(t)) : []),
         extra,
@@ -87,7 +90,7 @@ function foldersStep() {
         draw(h('p', { className: 'hint' }, 'Reading the code…'));
         delete projects[kind];
         projects[kind] = await readProject(kind, picked);
-        if (kind === 'frontend') { buildText = null; for (const u of projects.frontend.info.urls) replace[u.url] = u.local; }
+        if (kind === 'frontend') { buildText = null; for (const u of projects.frontend.info.urls) replace[u.url] = u.change; }
         draw();
         button.className = 'quiet';
         button.textContent = 'Choose another folder';
@@ -106,9 +109,14 @@ function foldersStep() {
     h('div', { className: 'two' }, KINDS.map(card)), h('div', { className: 'actions' }, next));
 }
 
+const pipelineText = (old) => {
+  if (!old?.length) return 'A new one will be created.';
+  const names = old.map((p) => p.split('/').pop());
+  return `Old one found (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''}). It will be removed and a new one created.`;
+};
+
 function skippedText(skipped) {
   const parts = Object.entries(skipped).filter(([why]) => why !== 'old pipelines').map(([why, list]) => `${why} (${list.slice(0, 3).map((p) => p.split('/').pop()).join(', ')}${list.length > 3 ? ', …' : ''})`);
-  if (skipped['old pipelines']) parts.push('your old GitHub pipelines');
   return parts.length ? h('p', { className: 'hint' }, `Not pushed to GitHub: ${parts.join('; ')}.`) : null;
 }
 
@@ -143,6 +151,11 @@ function githubStep() {
       github = new GitHub(form.token ?? '');
       await github.checkToken();
       await Promise.all(KINDS.map(async (k) => Object.assign(repos[k], await github.checkRepo(repos[k]))));
+      for (const k of KINDS) {
+        // a new project gets its own folder, named like its repository
+        if (!form[`${k}Folder`] || form[`${k}FolderFor`] !== repos[k].full) form[`${k}Folder`] = repos[k].repo;
+        form[`${k}FolderFor`] = repos[k].full;
+      }
       save();
       const full = KINDS.filter((k) => !repos[k].empty && !repos[k].ours);
       const open = KINDS.filter((k) => !repos[k].isPrivate);
@@ -178,12 +191,13 @@ function githubStep() {
 }
 
 // ---------- step 3: cPanel
-const cleanDir = (d) => (d ?? '').replace(/\\/g, '/').split('/').filter((p) => p && p !== '.').join('/');
+const cleanFolder = (d) => (d ?? '').replace(/\\/g, '/').split('/').filter((p) => p && p !== '.').join('/').replace(/^public_html(\/|$)/, '');
+const serverDir = (kind) => `public_html/${cleanFolder(form[`${kind}Folder`])}`;
 const cleanDomain = (d) => (d ?? '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
 
 function siteUrl(kind) {
   if (form[`${kind}Url`]) return form[`${kind}Url`].replace(/\/+$/, '');
-  const path = cleanDir(form[`${kind}Dir`]).replace(/^public_html(\/|$)/, '');
+  const path = cleanFolder(form[`${kind}Folder`]);
   return `https://${cleanDomain(form.domain) || 'yourdomain.com'}${path ? `/${path.split('/').map(encodeURIComponent).join('/')}` : ''}`;
 }
 
@@ -193,13 +207,9 @@ function cpanelStep() {
   const front = projects.frontend.info, back = projects.backend.info;
   const message = h('div');
   const links = h('div', { className: 'found' });
-  const mainFolder = note('');
   const build = h('textarea', { spellcheck: false, 'aria-label': 'Frontend build settings', oninput: (e) => { buildText = e.target.value; } });
   const draw = () => {
     links.replaceChildren(h('b', {}, 'Your links will be'), h('div', {}, siteUrl('frontend')), h('div', {}, siteUrl('backend')));
-    const main = KINDS.filter((k) => cleanDir(form[`${k}Dir`]) === 'public_html');
-    mainFolder.hidden = !main.length;
-    mainFolder.textContent = `public_html is the main folder of your domain. If it already has a website, its home page will be replaced by your ${main[0]}. To keep that website, use a folder like public_html/${main[0]}.`;
     if (buildText === null) build.value = defaultBuild();
   };
   const live = { oninput: draw };
@@ -207,13 +217,15 @@ function cpanelStep() {
     e.preventDefault();
     try {
       for (const k of KINDS) {
-        const dir = cleanDir(form[`${k}Dir`]);
-        if (!dir || dir.split('/').includes('..')) throw new Error(`The ${k} folder is not right. It looks like public_html/${k}`);
-        form[`${k}Dir`] = dir;
+        const name = cleanFolder(form[`${k}Folder`]);
+        if (!name) throw new Error(`Write a folder name for the ${k}. It is made inside public_html.`);
+        if (!/^[\w~-][\w.~-]*(\/[\w~-][\w.~-]*)*$/.test(name)) throw new Error(`The ${k} folder name can only have letters, numbers, "-", "_" and ".".`);
+        form[`${k}Folder`] = name;
         const u = URL.parse?.(siteUrl(k)) ?? new URL(siteUrl(k));
         if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) throw new Error(`The ${k} link is not right: ${siteUrl(k)}`);
       }
-      if (form.frontendDir === form.backendDir) throw new Error('The frontend and the backend need two different folders.');
+      const [f, b] = KINDS.map((k) => `${form[`${k}Folder`].toLowerCase()}/`);
+      if (f.startsWith(b) || b.startsWith(f)) throw new Error('The frontend and the backend need two separate folders, not the same one and not one inside the other.');
       for (const k of KINDS) makeFiles(k);       // stops here when something cannot be written
       save();
       deployStep();
@@ -230,11 +242,10 @@ function cpanelStep() {
           field('server', 'cPanel server name', { placeholder: 'ftp.mywebsite.com', hint: 'Also called FTP server or host' }),
           field('ftpUser', 'FTP username', { placeholder: 'name@mywebsite.com' }),
           field('ftpPassword', 'FTP password', { type: 'password' }),
-          field('frontendDir', 'Frontend folder on the server', live),
-          field('backendDir', 'Backend folder on the server', live)),
+          field('frontendFolder', 'Frontend folder', { prefix: 'public_html/', ...live }),
+          field('backendFolder', 'Backend folder', { prefix: 'public_html/', ...live })),
         links,
-        h('p', { className: 'hint' }, 'A website that is already in these folders is replaced. On the first deploy the replaced files are kept in a cpd-backup folder inside it.'),
-        mainFolder),
+        h('p', { className: 'hint' }, 'The folders are made for you. If one already has a website, it is replaced, and on the first deploy the replaced files are kept in a cpd-backup folder inside it.')),
       h('section', { className: 'card' }, h('h2', {}, 'Database'),
         h('p', { className: 'hint' }, 'Create it first in cPanel > MySQL Databases, and add the user to it with All Privileges.'),
         h('div', { className: 'two' },
@@ -263,13 +274,14 @@ function cpanelStep() {
 function makeFiles(kind) {
   const { info, files } = projects[kind];
   const workflow = makeWorkflow(info, {
-    siteUrl: siteUrl(kind), frontendUrl: siteUrl('frontend'), ftpDir: form[`${kind}Dir`], migrate: form.migrate && info.migrations,
-    replace: kind === 'frontend' ? info.urls.filter((u) => replace[u.url]).map((u) => [u.url, siteUrl('backend')]).sort((a, b) => b[0].length - a[0].length) : [],
+    siteUrl: siteUrl(kind), frontendUrl: siteUrl('frontend'), ftpDir: serverDir(kind), backendUrl: siteUrl('backend'), migrate: form.migrate && info.migrations,
+    replace: kind === 'frontend' ? info.urls.filter((u) => replace[u.url]).map((u) => [u.url, siteUrl('backend')]) : [],
   });
   const own = (path, text, executable) => ({ path, bytes: new TextEncoder().encode(text), executable });
   return {
     workflow,
-    files: [...files, ...(info.addIndex ? [own('public/index.php', laravelIndex)] : []), own('.github/workflows/deploy.yml', workflow), own('.github/deploy/deploy.sh', deploySh, true), own('.github/deploy/server.php', serverPhp)],
+    files: [...files, ...(info.addIndex ? [own('public/index.php', laravelIndex)] : []), own('.github/workflows/deploy.yml', workflow), own('.github/deploy/deploy.sh', deploySh, true), own('.github/deploy/server.php', serverPhp),
+      ...(kind === 'frontend' ? [own('.github/deploy/paths.mjs', pathsJs)] : [])],
   };
 }
 

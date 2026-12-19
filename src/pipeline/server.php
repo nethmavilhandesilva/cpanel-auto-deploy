@@ -257,6 +257,12 @@ switch ($action) {
         }
         $own = $z->getFromName('.htaccess');
         if ($TYPE === 'static') {
+            if ($own !== false) {
+                // the project's own rules, with the folder it is in now
+                $path = rtrim((string) parse_url($CFG['url'], PHP_URL_PATH), '/') . '/';
+                $own = preg_replace('/^([ \t]*RewriteBase[ \t]+)\S+/mi', '${1}' . $path, $own);
+                $own = preg_replace('/([ \t])\/index\.html\b/', '${1}' . $path . 'index.html', $own);
+            }
             writeHtaccess($own !== false ? $own : staticRules());
         } elseif ($TYPE === 'laravel') {
             writeEnv();

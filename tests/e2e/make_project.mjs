@@ -10,6 +10,6 @@ const {files}=await filesToPush(list);
 fs.rmSync(out,{recursive:true,force:true});
 for(const f of files){const t=path.join(out,f.path);fs.mkdirSync(path.dirname(t),{recursive:true});fs.writeFileSync(t,Buffer.from(await (await f.read()).arrayBuffer()))}
 fs.mkdirSync(out+'/.github/workflows',{recursive:true});fs.mkdirSync(out+'/.github/deploy',{recursive:true});
-for(const f of ['deploy.sh','server.php'])fs.copyFileSync(A+'/src/pipeline/'+f,out+'/.github/deploy/'+f);
-fs.writeFileSync(out+'/.github/workflows/deploy.yml',w.makeWorkflow(p,{siteUrl,frontendUrl,ftpDir,migrate:true,replace:(p.urls??[]).filter(u=>u.local).map(u=>[u.url,backend])}));
+for(const f of ['deploy.sh','server.php','paths.mjs'])fs.copyFileSync(A+'/src/pipeline/'+f,out+'/.github/deploy/'+f);
+fs.writeFileSync(out+'/.github/workflows/deploy.yml',w.makeWorkflow(p,{siteUrl,frontendUrl,ftpDir,migrate:true,backendUrl:kind==='frontend'?backend:'',replace:(p.urls??[]).filter(u=>u.change).map(u=>[u.url,backend])}));
 fs.writeFileSync(out+'/../'+kind+'.build.json',JSON.stringify(d.buildEnv(p.env&&typeof p.env==='object'?p.env:{},backend)));

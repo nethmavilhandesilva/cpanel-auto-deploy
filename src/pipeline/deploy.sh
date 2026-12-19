@@ -41,6 +41,7 @@ install_packages() {
 case "${1:-}" in
 packages) install_packages; exit $? ;;
 build)
+  [ -z "${PATHS:-}" ] || node "$HERE/paths.mjs" before || exit 1
   bash -c "$BUILD_COMMAND" 2>&1 | tee "$TMP/build.log"
   code=${PIPESTATUS[0]}
   # a lock file made on Windows/macOS can miss the Linux files of rollup, lightningcss ... (npm bug 4828)
@@ -58,13 +59,7 @@ package)
     dir=""
     for d in $OUTPUT_DIRS; do [ -f "$d/index.html" ] && { dir="$d"; break; }; done
     [ -n "$dir" ] || fail "The build worked, but no index.html was found in: $OUTPUT_DIRS"
-    # addresses written in the code, "from to" on every line
-    while read -r from to; do
-      [ -n "$from" ] || continue
-      echo "Changing $from to $to"
-      find "$dir" -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.html' -o -name '*.css' -o -name '*.json' \) -not -path '*/node_modules/*' -not -path './.git*' -print0 |
-        FROM="$from" TO="$to" xargs -0 perl -pi -e 's/\Q$ENV{FROM}\E(?![0-9A-Za-z.-])/$ENV{TO}/g'
-    done <<< "${REPLACE_URLS:-}"
+    node "$HERE/paths.mjs" after "$dir" || fail "The addresses in the finished files could not be changed."
     root="$PWD"; cd "$dir"
     zip -qrD "$root/release.zip" . -x '.git/*' '.github/*' '.gitignore' 'node_modules/*' '*.map' 'release.zip' || fail "The package could not be made."
   else

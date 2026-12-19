@@ -34,12 +34,13 @@ export const isLocalUrl = (u) => LOCAL.test(u);
 /** Ports where a local PHP backend usually runs. Others can be a program on the user's own computer (a printer or scale agent). */
 export const isLocalBackend = (u) => isLocalUrl(u) && /^(80|8000|8001|8080|8888)?$/.test(new URL(u).port);
 
-/** "http://localhost:8000/api/login" -> "http://localhost:8000" (the part that is the backend) */
+/** "http://localhost:8000/api/login" -> "http://localhost:8000" (the part that is the backend; "/public" belongs to it) */
 export function backendPart(url) {
   const m = url.match(/^(https?:\/\/[^/]+)(\/.*)?$/);
   if (!m) return url;
-  const at = (m[2] ?? '').search(/\/api(\/|$)/);
-  return at >= 0 ? m[1] + m[2].slice(0, at) : m[1];
+  const at = (m[2] ?? '').search(/\/(api|storage)(\/|$)/);
+  if (at >= 0) return m[1] + m[2].slice(0, at);
+  return m[1] + ((m[2] ?? '').match(/^.*?\/public(?=\/|$)/)?.[0] ?? '');
 }
 
 export async function detectFrontend(files) {
@@ -78,9 +79,9 @@ export async function detectFrontend(files) {
     throw new Error('package.json has no "build" script, so the project cannot be built.');
   }
   const lock = ['pnpm-lock.yaml', 'yarn.lock', 'package-lock.json'].find(r.has) ?? null;
-  const old = (framework === 'cra' && /(^|\D)[1-4]\.\d/.test(deps['react-scripts'])) || (framework === 'vue-cli' && /(^|\D)[34]\.\d/.test(deps['@vue/cli-service']));
+  const oldTools = (framework === 'cra' && /(^|\D)[1-4]\.\d/.test(deps['react-scripts'])) || (framework === 'vue-cli' && /(^|\D)[34]\.\d/.test(deps['@vue/cli-service']));
   const wanted = (pkg.engines?.node ?? '') + ' ' + (await r.text('.nvmrc'));
-  const node = old ? '16' : /(^|\D)(18|20|24)(\D|$)/.exec(wanted)?.[2] === '24' ? '24' : '22';
+  const node = oldTools ? '16' : /(^|\D)(18|20|24)(\D|$)/.exec(wanted)?.[2] === '24' ? '24' : '22';
 
   const env = {};
   if (prefix) {
@@ -88,26 +89,49 @@ export async function detectFrontend(files) {
       for (const [k, v] of Object.entries(parseEnv(await r.text(f)))) if (k.startsWith(prefix)) env[k] = v;
     }
   }
-  const urls = await findUrls(files);
+  const urls = await findUrls(files, env);
+  const viteConfig = await r.text(r.any(/^(vite|vue)\.config\.\w+$/) ?? '');
+  const old = await findOldFolder(files, [
+    [viteConfig, /\b(?:base|publicPath)\s*:\s*[^,\n]*?['"`](\/[\w./-]+)['"`]/],
+    [pkg.homepage ?? '', /^(?:https?:\/\/[^/]+)?\/?([\w./-]+)$/],
+  ]);
+  if (framework === 'next') notes.push('Next.js needs its folder in next.config, for example basePath: "/my-folder". Use the same folder name in step 3.');
   if (prefix) await addUsedVariables(files, prefix, env);
-  return { kind: 'frontend', type: 'static', framework, label, build: true, script, lock, node, outputs, env, urls, notes };
+  return { kind: 'frontend', type: 'static', framework, label, build: true, script, lock, node, outputs, env, urls, ...old, notes };
 }
 
 const SOURCE = /\.(jsx?|tsx?|mjs|vue|svelte|html)$/;
 const sources = (files) => files.filter((f) => SOURCE.test(f.path) && !/(^|\/)(dist|build|out|public\/build|coverage)\//.test(f.path) && !/\.min\.js$|\.config\.\w+$|\.(test|spec)\./.test(f.path));
 
-/** Addresses of a backend that are written in the code */
-async function findUrls(files) {
+/** Addresses of a backend that are written in the code. "change" = most likely this project's own backend. */
+async function findUrls(files, env = {}) {
   const found = new Map();
-  for (const f of sources(files)) {
-    const text = await (await f.read()).text();
+  const look = (text) => {
     for (const [url] of text.matchAll(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/[\w./-]*)?/g)) {
-      if (!isLocalUrl(url) && !/\/api(\/|$)/.test(url)) continue;
+      if (!isLocalUrl(url) && !/\/(api|public|storage)(\/|$)/.test(url)) continue;
       const base = backendPart(url).replace(/\/+$/, '');
       found.set(base, (found.get(base) ?? 0) + 1);
     }
+  };
+  for (const f of sources(files)) look(await (await f.read()).text());
+  Object.values(env).forEach(look);
+  return [...found]
+    .map(([url, count]) => ({ url, count, change: isLocalUrl(url) ? isLocalBackend(url) : /^https?:\/\/[^/]+\/./.test(url) }))
+    .sort((a, b) => b.count - a.count);
+}
+
+/** The folder the project was made for before ("/old-app"), its old addresses and host names */
+async function findOldFolder(files, configs) {
+  let oldBase = '';
+  for (const [text, re] of configs) oldBase ||= (text.match(re)?.[1] ?? '').replace(/^\.?\/*|\/+$/g, '');
+  if (oldBase) oldBase = `/${oldBase}`;
+  const sites = new Set(), hosts = new Set();
+  for (const f of sources(files)) {
+    const text = await (await f.read()).text();
+    for (const [, h] of text.matchAll(/hostname\s*={2,3}\s*['"`]([\w.-]+\.[a-z]{2,})['"`]/gi)) hosts.add(h);
+    if (oldBase) for (const [url, site] of text.matchAll(/(https?:\/\/[A-Za-z0-9.:-]+)(\/[\w./-]*)/g)) if (`${url.slice(site.length)}/`.startsWith(`${oldBase}/`)) sites.add(site + oldBase);
   }
-  return [...found].map(([url, count]) => ({ url, count, local: isLocalBackend(url) })).sort((a, b) => b.count - a.count);
+  return { oldBase, sites: [...sites], hosts: [...hosts] };
 }
 
 /** Address settings that the code uses but no .env file sets */

@@ -4,6 +4,9 @@ import ignore from 'ignore';
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'vendor', '.idea', '.vscode', '.next', '.nuxt', '.output', '.angular', '.svelte-kit', '.cache', '__MACOSX']);
 const MAX_FILE = 50 * 1024 * 1024;
 
+/** Pipelines of an earlier setup: GitHub, GitLab, Bitbucket, Azure, CircleCI, Travis, Jenkins, AWS, cPanel Git */
+const OLD_PIPELINE = /^(\.github\/(workflows|deploy|scripts|actions)\/.*|\.circleci\/.*|\.gitlab-ci\.yml|bitbucket-pipelines\.yml|azure-pipelines\.yml|\.travis\.yml|Jenkinsfile|buildspec\.yml|\.cpanel\.yml|\.ftp-deploy-sync-state\.json|\.ftpquota)$/;
+
 /** Never pushed, whatever .gitignore says. Returns the reason, '' = silent, null = keep. */
 export function neverPush(path) {
   const name = path.split('/').pop();
@@ -12,7 +15,7 @@ export function neverPush(path) {
   if (/\.(sql|sql\.gz|dump)$/i.test(name)) return 'database copies';
   if (/\.(zip|rar|7z|tar|tar\.gz|tgz)$/i.test(name)) return 'archives';
   if (/^(\.DS_Store|Thumbs\.db|desktop\.ini)$|\.log$/i.test(name)) return '';
-  if (/^\.github\/(workflows|deploy)\//.test(path)) return 'old pipelines';
+  if (OLD_PIPELINE.test(path)) return 'old pipelines';
   if (/^public\/(storage\/|hot$)/.test(path) || /^storage\/framework\/(cache|sessions|views)\/.*[^.][^/]*$/.test(path) && name !== '.gitignore') return '';
   return null;
 }

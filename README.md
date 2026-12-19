@@ -23,9 +23,11 @@ Backends that need Node.js, Python or Java are not supported.
 ## What happens when you press Deploy
 
 1. The FTP and database details are saved as encrypted secrets in your repositories.
-2. The code is pushed to `main`. `.env` files, keys, database dumps, `node_modules` and `vendor` are left out.
+2. The code is pushed to `main`. `.env` files, keys, database dumps, `node_modules` and `vendor` are left out. Old CI/CD pipelines in the folder or the repository are removed and replaced by the new one.
 3. The pipeline builds the project, uploads one zip file by FTP and unpacks it on the server. For Laravel it also writes `.env`, creates the database tables and protects the private files.
 4. After that, every push to `main` deploys again.
+
+The frontend and the backend each go to their own folder inside `public_html`. The pipeline adapts the frontend to its folder: page links, React and Vue router paths, and addresses of an earlier server.
 
 On the server:
 

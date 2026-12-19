@@ -41,7 +41,13 @@ export const SECRETS = {
   backend: ['FTP_SERVER', 'FTP_USERNAME', 'FTP_PASSWORD', 'DEPLOY_KEY', 'DB_HOST', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD', 'APP_ENV_FILE'],
 };
 
-export function makeWorkflow(p, { siteUrl, frontendUrl, ftpDir, migrate, replace = [] }) {
+export function makeWorkflow(p, { siteUrl, frontendUrl, ftpDir, migrate, backendUrl = '', replace = [] }) {
+  const site = new URL(siteUrl);
+  const base = site.pathname.replace(/\/+$/, '');
+  const paths = q(JSON.stringify({
+    framework: p.framework ?? 'other', base, oldBase: p.oldBase ?? '', backend: backendUrl, build: !!p.build,
+    replace: [...replace, ...(p.sites ?? []).map((s) => [s, siteUrl])], hosts: p.hosts ?? [], host: site.hostname,
+  }));
   const steps = [`      - name: Get the code\n        uses: ${ACTIONS.checkout}`];
   const server = { FTP_SERVER: secret('FTP_SERVER'), DEPLOY_KEY: secret('DEPLOY_KEY') };
   steps.push(step('Connect to the server', `${SH} connect`, {
@@ -55,9 +61,9 @@ export function makeWorkflow(p, { siteUrl, frontendUrl, ftpDir, migrate, replace
     steps.push(step('Install packages', `${SH} run ${SH} packages`));
   }
   if (p.build) {
-    const env = { BUILD_COMMAND: q(buildCommand(p, siteUrl)), BUILD_ENV: secret('BUILD_ENV'), CI: '"false"' };
-    const path = new URL(siteUrl).pathname.replace(/\/+$/, '');
-    if (p.framework === 'cra' && path) env.PUBLIC_URL = q(path);
+    const env = { BUILD_COMMAND: q(buildCommand(p, siteUrl)), BUILD_ENV: secret('BUILD_ENV'), CI: '"false"', PATHS: paths };
+    if (p.framework === 'cra' && base) env.PUBLIC_URL = q(base);
+    if (p.framework === 'nuxt' && base) env.NUXT_APP_BASE_URL = q(`${base}/`);
     steps.push(step('Build', `|\n          printf '%s' "$BUILD_ENV" > .env.production.local\n          ${SH} run ${SH} build`, { env }));
   }
   if (p.npmBuild) steps.push(step('Build', `${SH} run ${SH} build`, { env: { BUILD_COMMAND: q(p.lock === 'yarn.lock' ? 'yarn run build' : p.lock === 'pnpm-lock.yaml' ? 'pnpm run build' : 'npm run build') } }));
@@ -66,8 +72,7 @@ export function makeWorkflow(p, { siteUrl, frontendUrl, ftpDir, migrate, replace
     steps.push(`      - name: Remember PHP packages\n        uses: ${ACTIONS.cache}\n        with:\n          path: ~/.cache/composer/files\n          key: composer-\${{ hashFiles('composer.lock', 'composer.json') }}\n          restore-keys: composer-`);
     steps.push(step('Install PHP packages', `${SH} run composer install --no-dev --no-scripts --no-interaction --no-progress --prefer-dist --optimize-autoloader --ignore-platform-req=ext-*`));
   }
-  const pack = { OUTPUT_DIRS: q(p.outputs?.join(' ') ?? '.') };
-  if (replace.length) pack.REPLACE_URLS = q(replace.map(([a, b]) => `${a} ${b}`).join('\n'));
+  const pack = { OUTPUT_DIRS: q(p.outputs?.join(' ') ?? '.'), PATHS: paths };
   steps.push(step('Make the package', `${SH} package`, { env: p.kind === 'frontend' ? pack : {} }));
   steps.push(step('Upload to the server', `${SH} upload`, { env: server }));
   steps.push(step('Install on the server', `${SH} install`, { env: server, when: "steps.server.outputs.blocked != 'true'" }));
