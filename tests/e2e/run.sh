@@ -27,6 +27,6 @@ P=home/public_html
 grep -q 'http://127.0.0.1:8099/backend/api/ping' $P/shop/assets/*.js
 ! grep -q 'localhost:8000\|127.0.0.1:8000' $P/shop/assets/*.js
 grep -q "^APP_NAME=" $P/backend/.env
-curl -sf http://127.0.0.1:8099/backend/index.php | grep -qi laravel
+curl -sf http://127.0.0.1:8099/backend/index.php | grep -i laravel > /dev/null
 ! ls -A $P/shop $P/backend | grep -E '^cpd-[a-f0-9]+\.'
 echo "SELF TEST PASSED"

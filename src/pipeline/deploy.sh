@@ -122,7 +122,7 @@ connect)
   esac
   # some FTP accounts open in the home folder, others straight in public_html
   dir="${FTP_DIR#/}"; dir="${dir%/}"
-  if ! tr -d '\r' < "$TMP/list" | sed 's#/$##' | grep -qx 'public_html'; then
+  if ! tr -d '\r' < "$TMP/list" | sed 's#/$##' | grep -x 'public_html' > /dev/null; then
     dir="${dir#public_html}"; dir="${dir#/}"
   fi
   printf '%s' "${dir:+$dir/}" > "$TMP/remote"
