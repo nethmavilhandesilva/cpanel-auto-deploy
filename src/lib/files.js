@@ -25,15 +25,15 @@ export async function pickFolder() {
   if (!window.showDirectoryPicker) return pickWithInput();
   let dir;
   try {
-    dir = await window.showDirectoryPicker({ mode: 'read' });
+    dir = await window.showDirectoryPicker({ mode: 'read', id: 'project' });
   } catch (e) {
     if (e.name === 'AbortError') return null;
     throw e;
   }
-  return { name: dir.name, files: await walk(dir) };
+  return { name: dir.name, files: await walk(dir), dir };
 }
 
-async function walk(root) {
+export async function walk(root) {
   const files = [];
   const visit = async (dir, prefix) => {
     const jobs = [];

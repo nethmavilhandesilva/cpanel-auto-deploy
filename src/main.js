@@ -4,7 +4,9 @@ import deploySh from './pipeline/deploy.sh?raw';
 import laravelIndex from './pipeline/laravel-index.php?raw';
 import pathsJs from './pipeline/paths.mjs?raw';
 import serverPhp from './pipeline/server.php?raw';
-import { pickFolder, projectRoots, subFolder, filesToPush } from './lib/files.js';
+import { pickFolder, projectRoots, subFolder, filesToPush, walk, asText, pool, neverPush } from './lib/files.js';
+import { canChangeFolders, dirAt, askToWrite, writeFile, removeFile, isFree, copyInto, gitCommands } from './lib/local.js';
+import { parseBill, guessOld, countIn, applyChanges, editable, phoneDigits } from './lib/bill.js';
 import { detectFrontend, detectBackend, buildEnv, envText, parseEnv } from './lib/detect.js';
 import { GitHub, parseRepo } from './lib/github.js';
 import { makeWorkflow } from './lib/workflow.js';
@@ -26,6 +28,9 @@ const replace = {};           // address in the code -> change it?
 let github;
 let buildText = null;         // build settings edited by hand
 let deploying = false;
+let version = 1;              // 1 = deploy these folders, 2 = copy them for a new shop first
+const copy = { names: {}, place: null, done: false };   // version 2
+let bill = null;              // version 2: { image, rows, text }
 
 function save() {
   try { localStorage.setItem('cpd', JSON.stringify(Object.fromEntries(SAVED.map((k) => [k, form[k] ?? ''])))); } catch { /* private window */ }
@@ -58,17 +63,40 @@ function field(key, label, { hint, type = 'text', placeholder, required = true, 
 const check = (checked, text, onchange) => h('label', { className: 'check' }, h('input', { type: 'checkbox', checked, onchange: (e) => onchange(e.target.checked) }), h('span', {}, text));
 
 const app = document.getElementById('app');
-function show(step, ...nodes) {
-  document.getElementById('steps').replaceChildren(...['Folders', 'GitHub', 'cPanel', 'Deploy'].map((name, i) =>
+const stepNames = () => (version === 2 ? ['Version', 'Folders', 'Copy', 'Bill', 'GitHub', 'cPanel', 'Deploy'] : ['Version', 'Folders', 'GitHub', 'cPanel', 'Deploy']);
+function show(stepName, ...nodes) {
+  const names = stepNames(), step = names.indexOf(stepName);
+  const list = document.getElementById('steps');
+  list.style.gridTemplateColumns = `repeat(${names.length}, 1fr)`;
+  list.replaceChildren(...names.map((name, i) =>
     h('li', { className: i < step ? 'done' : i === step ? 'now' : '', 'aria-current': i === step ? 'step' : undefined }, name)));
   app.replaceChildren(h('div', { className: 'stack' }, nodes.flat().filter(Boolean)));
   window.scrollTo(0, 0);
 }
 const heading = (title, lead) => h('div', {}, h('h1', {}, title), h('p', { className: 'lead' }, lead));
 
+// ---------- step 0: version
+function versionStep() {
+  const message = h('div');
+  const option = (n, title, text) => h('label', { className: 'card choice' },
+    h('input', { type: 'radio', name: 'version', checked: version === n, onchange: () => { version = n; } }),
+    h('span', { className: 'stack tight' }, h('b', {}, title), h('span', { className: 'hint' }, text)));
+  show('Version', heading('What do you want to do?', 'Version 1 is the normal one. Use version 2 to set up the same system for another shop.'),
+    h('div', { className: 'stack' },
+      option(1, 'Version 1: Deploy my project', 'Choose your frontend and backend folders, and put them on cPanel with a GitHub pipeline.'),
+      option(2, 'Version 2: Copy my project for a new shop', 'Make a copy of both folders in a new place, put the new shop\'s name, address and phone numbers from a bill photo into the copy, then deploy the copy.')),
+    message,
+    h('div', { className: 'actions' }, h('span'), h('button', { type: 'button', onclick: () => {
+      if (version === 2 && !canChangeFolders()) return message.replaceChildren(note('Version 2 makes folders on this computer, which only Chrome and Edge allow. Open this page in Chrome or Edge.', 'bad'));
+      for (const k of KINDS) if (version === 2 || projects[k]?.copy) delete projects[k];
+      copy.done = false; bill = null;
+      foldersStep();
+    } }, 'Next')));
+}
+
 // ---------- step 1: folders
 function foldersStep() {
-  const next = h('button', { type: 'button', onclick: githubStep, disabled: !KINDS.every((k) => projects[k]) }, 'Next');
+  const next = h('button', { type: 'button', onclick: () => (version === 2 ? copyStep() : githubStep()), disabled: !KINDS.every((k) => projects[k]) }, 'Next');
   const card = (kind) => {
     const box = h('div', { className: 'stack' });
     const button = h('button', { type: 'button', className: projects[kind] ? 'quiet' : '' }, projects[kind] ? 'Choose another folder' : 'Choose folder');
@@ -89,6 +117,7 @@ function foldersStep() {
         button.disabled = true;
         draw(h('p', { className: 'hint' }, 'Reading the code…'));
         delete projects[kind];
+        copy.done = false;
         projects[kind] = await readProject(kind, picked);
         if (kind === 'frontend') { buildText = null; for (const u of projects.frontend.info.urls) replace[u.url] = u.change; }
         draw();
@@ -105,14 +134,16 @@ function foldersStep() {
     return h('section', { className: 'card folder' },
       h('div', {}, h('h2', {}, `${TITLE[kind]} folder`), h('p', { className: 'hint' }, kind === 'frontend' ? 'React, Vue, Angular, or plain HTML' : 'Laravel or PHP')), box, button);
   };
-  show(0, heading('Choose your project folders', 'Pick the two folders on this computer. The code is read here in your browser, and nothing is sent yet.'),
-    h('div', { className: 'two' }, KINDS.map(card)), h('div', { className: 'actions' }, next));
+  show('Folders', version === 2
+    ? heading('Choose the project to copy', 'Pick the frontend and backend folders of the system you already have. They are not changed: the next step makes a copy.')
+    : heading('Choose your project folders', 'Pick the two folders on this computer. The code is read here in your browser, and nothing is sent yet.'),
+  h('div', { className: 'two' }, KINDS.map(card)), h('div', { className: 'actions' }, h('button', { type: 'button', className: 'quiet', onclick: versionStep }, 'Back'), next));
 }
 
 const pipelineText = (old) => {
   if (!old?.length) return 'A new one will be created.';
   const names = old.map((p) => p.split('/').pop());
-  return `Old one found (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''}). It will be removed and a new one created.`;
+  return `Old one found (${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''}). ${version === 2 ? 'It is not copied. The copy gets a new one.' : 'It will be removed, here and in the folder on this computer, and a new one created.'}`;
 };
 
 function skippedText(skipped) {
@@ -128,7 +159,255 @@ async function readProject(kind, picked) {
   const info = await (kind === 'frontend' ? detectFrontend : detectBackend)(files);
   const push = await filesToPush(files);
   const name = roots[0] ? `${picked.name}/${roots[0].slice(0, -1)}` : picked.name;
-  return { name, info, files: push.files, skipped: push.skipped };
+  const dir = picked.dir && (await dirAt(picked.dir, roots[0]));
+  return { name, folder: dir?.name ?? name.split('/').pop(), dir, all: files, info, files: push.files, skipped: push.skipped, copy: !!picked.copy };
+}
+
+
+// ---------- version 2: copy the folders
+const goodName = (n) => /^[^\\/:*?"<>|]+$/.test(n) && !/^\.+$/.test(n) && n.trim() === n;
+const source = (k) => (projects[k]?.copy ? copy.from[k] : projects[k]);
+
+function copyStep() {
+  copy.from ??= {};
+  for (const k of KINDS) {
+    if (!projects[k].copy) copy.from[k] = projects[k];
+    copy.names[k] ||= `${source(k).folder}-new`;
+  }
+  const message = h('div', { className: 'stack' });
+  const place = h('div', { className: 'found' });
+  const bar = h('i');
+  const barBox = h('div', { className: 'bar', hidden: true }, bar);
+  const next = h('button', { type: 'button', disabled: !copy.done, onclick: billStep }, 'Next');
+  const drawPlace = () => place.replaceChildren(h('b', {}, 'New location'), copy.place ? `${copy.place.name}/` : 'Not chosen yet');
+  const inputs = KINDS.map((k) => h('label', { className: 'field' }, h('span', {}, `New ${k} folder name`),
+    h('input', { value: copy.names[k], disabled: copy.done, spellcheck: false, autocomplete: 'off', oninput: (e) => { copy.names[k] = e.target.value; } }),
+    h('span', { className: 'hint' }, `Copy of ${source(k).name}`)));
+  const choose = h('button', { type: 'button', className: 'quiet', disabled: copy.done, onclick: async () => {
+    try {
+      copy.place = await window.showDirectoryPicker({ mode: 'readwrite', id: 'copy-place' });
+      drawPlace();
+      message.replaceChildren();
+    } catch (e) {
+      if (e.name !== 'AbortError') message.replaceChildren(note(e.message, 'bad'));
+    }
+  } }, 'Choose the new location');
+  const make = h('button', { type: 'button', hidden: copy.done }, 'Make the copies');
+  make.onclick = async () => {
+    message.replaceChildren();
+    const keep = (e) => e.preventDefault();
+    try {
+      if (!copy.place) throw new Error('Choose the new location first.');
+      for (const k of KINDS) if (!goodName(copy.names[k] ?? '')) throw new Error(`Write a name for the new ${k} folder. It cannot have / \\ : * ? " < > | in it.`);
+      if (copy.names.frontend.toLowerCase() === copy.names.backend.toLowerCase()) throw new Error('The two new folders need different names.');
+      for (const k of KINDS) {
+        if (await source(k).dir.resolve(copy.place)) throw new Error(`The new location is inside the ${k} folder. Choose a place outside the project, for example the folder that holds it.`);
+        if (!(await isFree(copy.place, copy.names[k]))) throw new Error(`${copy.place.name}/${copy.names[k]} already exists. Choose another name or another location.`);
+      }
+      if (!(await askToWrite(copy.place))) throw new Error('This page needs leave to make folders in the new location.');
+      make.disabled = choose.disabled = true;
+      inputs.forEach((l) => { l.querySelector('input').disabled = true; });
+      barBox.hidden = false;
+      window.addEventListener('beforeunload', keep);
+      // the old pipelines and junk (caches, logs, .DS_Store) are not copied
+      const lists = Object.fromEntries(KINDS.map((k) => [k, source(k).all.filter((f) => !['', 'old pipelines'].includes(neverPush(f.path)))]));
+      const total = lists.frontend.length + lists.backend.length;
+      let done = 0;
+      for (const k of KINDS) {
+        make.textContent = `Copying the ${k}…`;
+        const dir = await copyInto(copy.place, copy.names[k], lists[k], () => { bar.style.width = `${Math.round((++done / total) * 100)}%`; });
+        projects[k] = await readProject(k, { name: `${copy.place.name}/${copy.names[k]}`, files: await walk(dir), dir, copy: true });
+      }
+      copy.done = true;
+      bill = null;
+      // the new shop gets its own repositories, folders and database
+      for (const key of ['frontendRepo', 'backendRepo', 'frontendFolder', 'backendFolder', 'frontendFolderFor', 'backendFolderFor', 'dbName', 'dbUser']) delete form[key];
+      for (const u of projects.frontend.info.urls) replace[u.url] = u.change;
+      buildText = null;
+      make.hidden = true;
+      message.replaceChildren(h('div', { className: 'found' }, h('b', {}, 'The copies are ready'),
+        ...KINDS.map((k) => h('div', {}, `${copy.place.name}/${copy.names[k]} · ${lists[k].length} files`))),
+      note('node_modules, vendor and .git are not copied. To run a copy on this computer, run "npm install" (frontend) or "composer install" (backend) in it first.'));
+      next.disabled = false;
+    } catch (e) {
+      message.replaceChildren(note(e.message, 'bad'));
+      make.disabled = choose.disabled = false;
+      make.textContent = 'Make the copies';
+    } finally {
+      window.removeEventListener('beforeunload', keep);
+    }
+  };
+  drawPlace();
+  show('Copy', heading('Make a copy for the new shop', 'Both folders are copied to a new place with new names. Your old project is not changed.'),
+    h('section', { className: 'card' }, h('div', { className: 'two' }, inputs), place, h('div', {}, choose), barBox),
+    message,
+    copy.done && h('div', { className: 'found' }, h('b', {}, 'The copies are ready'), ...KINDS.map((k) => h('div', {}, projects[k].name))),
+    h('div', { className: 'actions' }, h('button', { type: 'button', className: 'quiet', onclick: foldersStep }, 'Back'), h('span', { className: 'row' }, make, next)));
+}
+
+// ---------- version 2: the new shop's details from a bill
+async function copyTexts() {
+  const out = [];
+  for (const k of KINDS) {
+    const files = (await walk(projects[k].dir)).filter((f) => editable(f.path) && !['old pipelines', 'database copies', 'archives'].includes(neverPush(f.path)));
+    await pool(files, 16, async (f) => {
+      const file = await f.read();
+      if (file.size > 2_000_000) return;
+      const text = asText(new Uint8Array(await file.arrayBuffer()));
+      if (text !== null) out.push({ kind: k, path: f.path, text });
+    });
+  }
+  return out;
+}
+
+/** Reads the text of a bill photo in this browser. The language data comes from a public CDN; the photo is not uploaded. */
+async function readBillImage(file, onProgress) {
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker(['sin', 'eng'], 1, { logger: (m) => typeof m.progress === 'number' && onProgress(m.status, m.progress) });
+  try {
+    const { data } = await worker.recognize(file, {}, { text: true, blocks: true });
+    const lines = (data.blocks ?? []).flatMap((b) => b.paragraphs ?? []).flatMap((p) => p.lines ?? [])
+      .sort((a, b) => a.bbox.y0 - b.bbox.y0)
+      .map((l) => ({ text: l.text, height: l.rowAttributes?.rowHeight || l.bbox.y1 - l.bbox.y0 }));
+    return { text: data.text ?? '', lines: lines.length ? lines : (data.text ?? '').split('\n').map((text) => ({ text })) };
+  } finally {
+    await worker.terminate();
+  }
+}
+
+async function billStep() {
+  show('Bill', heading('The new shop\'s bill details', 'Reading the copies…'));
+  let texts;
+  try {
+    texts = await copyTexts();
+  } catch (e) {
+    show('Bill', heading('The new shop\'s bill details', ''), note(e.message, 'bad'), h('div', { className: 'actions' }, h('button', { type: 'button', className: 'quiet', onclick: copyStep }, 'Back')));
+    return;
+  }
+  if (!bill) {
+    const old = guessOld(texts);
+    const opts = (list) => list.slice(0, 12).map((x) => x.value);
+    const phones = old.phones.slice(0, 3);
+    bill = {
+      image: null, text: '',
+      rows: [
+        { label: 'Shop name', old: old.names[0]?.value ?? '', new: '', options: opts(old.names) },
+        ...(old.addresses.length ? old.addresses.slice(0, 2) : [{ value: '' }]).map((x, i) => ({ label: i ? 'Address, written another way' : 'Address', old: x.value, new: '', options: opts(old.addresses) })),
+        ...(phones.length ? phones : [{ value: '' }]).map((p, i) => ({ label: `Phone number ${i + 1}`, old: p.value, new: '', options: opts(old.phones) })),
+      ],
+    };
+  }
+  const message = h('div', { className: 'stack' });
+  const status = h('p', { className: 'hint', role: 'status' });
+  const preview = h('img', { className: 'bill-photo', alt: 'The bill', hidden: !bill.image });
+  if (bill.image) preview.src = URL.createObjectURL(bill.image);
+  const rawText = h('pre', { className: 'raw' }, bill.text);
+  const raw = h('details', { hidden: !bill.text }, h('summary', {}, 'All the text read from the bill'), rawText);
+  const table = h('div', { className: 'stack' });
+  const read = h('button', { type: 'button', disabled: !bill.image }, 'Read the bill');
+  const picker = h('input', { type: 'file', accept: 'image/*', onchange: (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    bill.image = f;
+    preview.src = URL.createObjectURL(f);
+    preview.hidden = false;
+    read.disabled = false;
+    read.click();
+  } });
+
+  const drawRows = () => table.replaceChildren(...bill.rows.map((r, i) => {
+    const count = h('span', { className: 'hint' });
+    const recount = () => {
+      const n = countIn(texts, r.old);
+      count.textContent = !r.old ? 'Nothing will change.' : r.old.length < 3 ? 'Write at least 3 letters.' : n ? `Found ${n} time${n > 1 ? 's' : ''} in the code.` : 'Not found in the code. Check the old text.';
+      count.className = `hint${r.old && !n ? ' warn-text' : ''}`;
+    };
+    const listId = `old-${i}`;
+    recount();
+    return h('div', { className: 'change' },
+      h('div', { className: 'row' }, h('b', {}, r.label), i > 0 && h('button', { type: 'button', className: 'link-button', onclick: () => { bill.rows.splice(i, 1); drawRows(); } }, 'Remove')),
+      h('div', { className: 'two' },
+        h('label', { className: 'field' }, h('span', {}, 'Old text in the code'),
+          h('input', { value: r.old, list: listId, spellcheck: false, autocomplete: 'off', oninput: (e) => { r.old = e.target.value; recount(); } }),
+          h('datalist', { id: listId }, ...(r.options ?? []).map((o) => h('option', { value: o }))), count),
+        h('label', { className: 'field' }, h('span', {}, 'New text from the bill'),
+          h('input', { value: r.new, spellcheck: false, autocomplete: 'off', oninput: (e) => { r.new = e.target.value; } }))));
+  }));
+
+  read.onclick = async () => {
+    read.disabled = picker.disabled = true;
+    message.replaceChildren();
+    status.textContent = 'Getting the reader ready… (the first time takes a little while)';
+    try {
+      const result = await readBillImage(bill.image, (what, part) => {
+        status.textContent = /recogniz/i.test(what) ? `Reading the bill… ${Math.round(part * 100)}%` : 'Getting the reader ready… (the first time takes a little while)';
+      });
+      const found = parseBill(result.lines);
+      bill.text = result.text.trim();
+      rawText.textContent = bill.text;
+      raw.hidden = !bill.text;
+      bill.rows[0].new = found.name;
+      for (const r of bill.rows) if (/^Address/.test(r.label)) r.new = found.address;
+      const phoneRows = bill.rows.filter((r) => /^Phone number/.test(r.label));
+      found.phones.forEach((p, i) => {
+        // the same way of writing as the old number in the code: 0112345678 stays without spaces
+        if (phoneRows[i]) phoneRows[i].new = /^0\d{9}$/.test(phoneRows[i].old) ? phoneDigits(p) : p;
+        else bill.rows.push({ label: 'Phone number', old: '', new: p, options: phoneRows[0]?.options ?? [] });
+      });
+      bill.rows.filter((r) => /^Phone number/.test(r.label)).forEach((r, i) => { r.label = `Phone number ${i + 1}`; });
+      drawRows();
+      status.textContent = found.name || found.phones.length
+        ? 'Done. Check every value below, and correct what was read wrong.'
+        : 'Little could be read. Try a sharper, straight photo, or type the details below.';
+    } catch (e) {
+      status.textContent = '';
+      message.replaceChildren(note(`The bill could not be read: ${e.message}. You can type the details below.`, 'bad'));
+    } finally {
+      read.disabled = picker.disabled = false;
+    }
+  };
+
+  const go = h('button', { type: 'button' }, 'Change the copies and continue');
+  go.onclick = async () => {
+    message.replaceChildren();
+    const pairs = bill.rows.filter((r) => r.old.trim()).map((r) => [r.old, r.new.trim()]);
+    const empty = bill.rows.find((r) => r.old.trim() && !r.new.trim());
+    if (empty) return message.replaceChildren(note(`Write the new text for "${empty.label}", or clear its old text.`, 'bad'));
+    const short = bill.rows.find((r) => r.old.trim() && r.old.length < 3);
+    if (short) return message.replaceChildren(note(`The old text of "${short.label}" is too short to change safely.`, 'bad'));
+    go.disabled = true;
+    go.textContent = 'Changing the copies…';
+    try {
+      let changes = 0, files = 0;
+      for (const f of texts) {
+        const r = applyChanges(f.text, pairs);
+        if (!r.changes) continue;
+        await writeFile(projects[f.kind].dir, f.path, r.text);
+        f.text = r.text;
+        changes += r.changes;
+        files++;
+      }
+      for (const k of KINDS) projects[k] = await readProject(k, { name: projects[k].name, files: await walk(projects[k].dir), dir: projects[k].dir, copy: true });
+      bill.changed = { changes, files };
+      githubStep();
+    } catch (e) {
+      message.replaceChildren(note(e.message, 'bad'));
+      go.disabled = false;
+      go.textContent = 'Change the copies and continue';
+    }
+  };
+
+  drawRows();
+  show('Bill', heading('The new shop\'s bill details', 'Add a photo of the new shop\'s bill. Its name, address and phone numbers are read and put into the copies in place of the old ones.'),
+    h('section', { className: 'card' }, h('h2', {}, 'Bill photo'),
+      h('label', { className: 'field' }, h('span', {}, 'Choose a photo or scan of the bill'), picker),
+      preview, h('div', { className: 'row' }, status, read), raw),
+    h('section', { className: 'card' }, h('h2', {}, 'Changes in the copies'),
+      h('p', { className: 'hint' }, 'Each old text is changed to the new text in every file of both copies. The old project is not touched.'),
+      table,
+      h('div', {}, h('button', { type: 'button', className: 'quiet', onclick: () => { bill.rows.push({ label: 'Other text', old: '', new: '', options: [] }); drawRows(); } }, 'Add another change'))),
+    message,
+    h('div', { className: 'actions' }, h('button', { type: 'button', className: 'quiet', onclick: copyStep }, 'Back'), go));
 }
 
 // ---------- step 2: GitHub
@@ -176,7 +455,8 @@ function githubStep() {
     }
   };
   const changed = { oninput: () => { reset(); button.textContent = 'Next'; } };
-  show(1, heading('Your GitHub repositories', 'Create two empty repositories on GitHub and paste their links here.'),
+  show('GitHub', heading('Your GitHub repositories', version === 2 ? 'Create two new, empty repositories for the new shop and paste their links here. Do not use the old shop\'s repositories.' : 'Create two empty repositories on GitHub and paste their links here.'),
+    version === 2 && bill?.changed && h('div', { className: 'found' }, h('b', {}, 'The copies are ready'), `${bill.changed.changes} change${bill.changed.changes === 1 ? '' : 's'} in ${bill.changed.files} file${bill.changed.files === 1 ? '' : 's'}.`),
     h('form', { onsubmit: submit },
       h('section', { className: 'card' },
         field('frontendRepo', 'Frontend repository link', { placeholder: 'https://github.com/name/my-frontend', ...changed }),
@@ -187,7 +467,7 @@ function githubStep() {
         h('p', { className: 'hint' }, link('https://github.com/settings/tokens/new?scopes=repo,workflow&description=cPanel%20Auto%20Deploy', 'Make a token'),
           ': the right boxes are already ticked. Scroll down, press "Generate token", and copy it here.')),
       message,
-      h('div', { className: 'actions' }, h('button', { type: 'button', className: 'quiet', onclick: foldersStep }, 'Back'), button)));
+      h('div', { className: 'actions' }, h('button', { type: 'button', className: 'quiet', onclick: version === 2 ? billStep : foldersStep }, 'Back'), button)));
 }
 
 // ---------- step 3: cPanel
@@ -213,9 +493,11 @@ function cpanelStep() {
     if (buildText === null) build.value = defaultBuild();
   };
   const live = { oninput: draw };
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     try {
+      // first, while the click still counts: leave to put the new pipeline in the folders on this computer
+      for (const k of KINDS) projects[k].canWrite = await askToWrite(projects[k].dir);
       for (const k of KINDS) {
         const name = cleanFolder(form[`${k}Folder`]);
         if (!name) throw new Error(`Write a folder name for the ${k}. It is made inside public_html.`);
@@ -234,7 +516,7 @@ function cpanelStep() {
     }
   };
   const urls = front.urls.slice(0, 8);
-  show(2, heading('Your cPanel details', 'Where the website goes, and the database it uses.'),
+  show('cPanel', heading('Your cPanel details', 'Where the website goes, and the database it uses.'),
     h('form', { onsubmit: submit },
       h('section', { className: 'card' }, h('h2', {}, 'Server and FTP'),
         h('div', { className: 'two' },
@@ -277,12 +559,11 @@ function makeFiles(kind) {
     siteUrl: siteUrl(kind), frontendUrl: siteUrl('frontend'), ftpDir: serverDir(kind), backendUrl: siteUrl('backend'), migrate: form.migrate && info.migrations,
     replace: kind === 'frontend' ? info.urls.filter((u) => replace[u.url]).map((u) => [u.url, siteUrl('backend')]) : [],
   });
-  const own = (path, text, executable) => ({ path, bytes: new TextEncoder().encode(text), executable });
-  return {
-    workflow,
-    files: [...files, ...(info.addIndex ? [own('public/index.php', laravelIndex)] : []), own('.github/workflows/deploy.yml', workflow), own('.github/deploy/deploy.sh', deploySh, true), own('.github/deploy/server.php', serverPhp),
-      ...(kind === 'frontend' ? [own('.github/deploy/paths.mjs', pathsJs)] : [])],
-  };
+  const own = (path, text) => ({ path, bytes: new TextEncoder().encode(text) });
+  // deploy.sh is run with "bash", so it needs no executable bit, and the copy on this computer matches GitHub's
+  const added = [...(info.addIndex ? [own('public/index.php', laravelIndex)] : []), own('.github/workflows/deploy.yml', workflow), own('.github/deploy/deploy.sh', deploySh), own('.github/deploy/server.php', serverPhp),
+    ...(kind === 'frontend' ? [own('.github/deploy/paths.mjs', pathsJs)] : [])];
+  return { workflow, added, files: [...files, ...added] };
 }
 
 function makeSecrets(kind, key) {
@@ -336,13 +617,25 @@ class Track {
   }
 }
 
-const SETTINGS = 'Save the settings in GitHub', PUSH = 'Push the code to main', START = 'Start the pipeline', BROWSER = 'Finish from the browser';
+const SETTINGS = 'Save the settings in GitHub', PUSH = 'Push the code to main', LOCAL = 'Update the folder on this computer', START = 'Start the pipeline', BROWSER = 'Finish from the browser';
+
+/** The folder on this computer gets the same new pipeline as GitHub, and loses the old one */
+async function updateLocal(kind, added) {
+  const p = projects[kind];
+  const old = p.skipped['old pipelines'] ?? [];
+  if (!p.dir || !p.canWrite) return { ok: false, old };
+  const mine = new Set(added.map((f) => f.path));
+  for (const path of old) if (!mine.has(path)) await removeFile(p.dir, path);
+  for (const f of added) await writeFile(p.dir, f.path, f.bytes);
+  return { ok: true, old };
+}
 
 async function deployOne(kind, track) {
   const repo = repos[kind];
   const key = newKey();
-  const { files } = makeFiles(kind);
+  const { files, added } = makeFiles(kind);
   let current = SETTINGS;
+  let local = null;
   const begin = (name) => { current = name; track.set(name, 'run'); };
   const warnings = [];
   try {
@@ -353,6 +646,15 @@ async function deployOne(kind, track) {
     begin(PUSH);
     const sha = await github.push(repo, files, 'Deploy with cPanel Auto Deploy', (n, all) => track.set(PUSH, 'run', (n / all) * 0.95));
     track.set(PUSH, 'ok');
+
+    begin(LOCAL);
+    try {
+      local = await updateLocal(kind, added);
+      track.set(LOCAL, local.ok ? 'ok' : 'skip');
+    } catch (e) {
+      local = { ok: false, old: projects[kind].skipped['old pipelines'] ?? [], error: e.message };
+      track.set(LOCAL, 'skip');
+    }
 
     begin(START);
     let run = null;
@@ -386,12 +688,12 @@ async function deployOne(kind, track) {
       await sleep(3000);
     }
     for (const s of track.steps) if (s.state !== 'skip') track.set(s.name, 'ok');
-    return { kind, ok: true, warnings };
+    return { kind, ok: true, warnings, local };
   } catch (e) {
     for (const s of track.steps) if (s.state === 'run') track.set(s.name, 'bad');
     if (!track.steps.some((s) => s.state === 'bad')) track.set(current, 'bad');
     track.extra.prepend(note(e.message, 'bad'));
-    return { kind, ok: false, warnings };
+    return { kind, ok: false, warnings, local };
   }
 }
 
@@ -400,7 +702,7 @@ async function deployStep() {
   deploying = true;
   const tracks = KINDS.map((kind) => {
     const inWorkflow = [...makeFiles(kind).workflow.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1]);
-    const t = new Track(kind, [SETTINGS, PUSH, START, ...inWorkflow]);
+    const t = new Track(kind, [SETTINGS, PUSH, LOCAL, START, ...inWorkflow]);
     t.set(BROWSER, 'skip');
     return t;
   });
@@ -423,7 +725,7 @@ async function deployStep() {
   const timer = setInterval(() => { const s = Math.floor((Date.now() - started) / 1000); clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000);
   const keep = (e) => e.preventDefault();
   window.addEventListener('beforeunload', keep);
-  show(3, h('div', {}, title, now), result,
+  show('Deploy', h('div', {}, title, now), result,
     h('section', { className: 'card big' }, h('div', { className: 'row' }, total, clock), h('div', { className: 'bar' }, bar)),
     h('div', { className: 'two' }, tracks.map((t) => t.node)));
 
@@ -439,10 +741,33 @@ async function deployStep() {
     good.length ? h('div', { className: 'two' }, good.map((r) => h('section', { className: 'card' }, h('h2', {}, `${TITLE[r.kind]} link`),
       h('p', { className: 'link' }, link(siteUrl(r.kind), siteUrl(r.kind))), h('p', { className: 'hint' }, link(`https://github.com/${repos[r.kind].full}`, 'Open the repository'))))) : '',
     ...results.flatMap((r) => [...new Set(r.warnings)].map((w) => note(`${TITLE[r.kind]}: ${w}`))),
+    results.some((r) => r.local) && localCard(results.filter((r) => r.local)),
     h('div', { className: 'actions' },
       good.length < 2 && h('button', { type: 'button', className: 'quiet', onclick: cpanelStep }, 'Change the details'),
-      good.length < 2 ? h('button', { type: 'button', onclick: deployStep }, 'Try again') : h('button', { type: 'button', className: 'quiet', onclick: foldersStep }, 'Deploy again')));
+      good.length < 2 ? h('button', { type: 'button', onclick: deployStep }, 'Try again') : h('button', { type: 'button', className: 'quiet', onclick: versionStep }, 'Start again')));
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-foldersStep();
+/** What changed in the folders on this computer, and the one-time git commands */
+function localCard(results) {
+  const block = (r) => {
+    const p = projects[r.kind];
+    const commands = gitCommands(repos[r.kind].full);
+    const box = h('textarea', { readOnly: true, rows: 7, spellcheck: false, 'aria-label': `Git commands for the ${r.kind}`, value: commands });
+    const copyButton = h('button', { type: 'button', className: 'quiet', onclick: async () => {
+      try { await navigator.clipboard.writeText(commands); copyButton.textContent = 'Copied'; } catch { box.select(); }
+    } }, 'Copy');
+    return h('div', { className: 'stack tight' },
+      h('b', {}, `${TITLE[r.kind]}: ${p.name}`),
+      r.local.ok
+        ? h('p', {}, r.local.old.length ? `The old pipeline (${r.local.old.length} file${r.local.old.length > 1 ? 's' : ''}) was removed and the new one was added.` : 'The new pipeline was added.')
+        : note(`This folder could not be changed${r.local.error ? ` (${r.local.error})` : ''}. ${r.local.old.length ? `Delete these old pipeline files from it yourself: ${r.local.old.join(', ')}. ` : ''}Then run the commands below.`),
+      h('p', { className: 'hint' }, `Open a terminal in this folder and run these once. They connect it to ${repos[r.kind].full}:`),
+      box, h('div', {}, copyButton));
+  };
+  return h('section', { className: 'card' }, h('h2', {}, 'Your folders on this computer'),
+    h('p', { className: 'hint' }, 'After this, change the code as usual and run "git add .", "git commit -m ..." and "git push". Every push to main uses the new pipeline and updates the website.'),
+    ...results.map(block));
+}
+
+versionStep();

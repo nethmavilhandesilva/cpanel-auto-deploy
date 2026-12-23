@@ -4,6 +4,21 @@ Puts a frontend and a Laravel or PHP backend on normal cPanel hosting, from your
 
 **Open the app: https://nethmavilhandesilva.github.io/cpanel-auto-deploy/**
 
+## Two versions
+
+When the page opens, choose one:
+
+- **Version 1: Deploy my project** (the default). Choose the frontend and backend folders and deploy them.
+- **Version 2: Copy my project for a new shop.** Use it to set up the same system for another shop:
+  1. Choose the frontend and backend folders of the system you have.
+  2. Write names for the two copies and choose where they go. Both folders are copied there. `node_modules`, `vendor`, `.git` and the old pipelines are not copied. The original folders are not changed.
+  3. Add a photo of the new shop's bill. The shop name, address and phone numbers are read from it in the browser (the photo is not uploaded). The old name, address and numbers are found in the code. Check both, correct what was read wrong, and they are changed in every file of the copies.
+  4. Then it goes on like version 1, with two new GitHub repositories for the new shop.
+
+In both versions, after the push the folders on your computer get the new pipeline too, and the old pipeline files are deleted from them. The last page shows a few git commands to run once in each folder. They connect the folder to its new repository. After that, a normal `git push` deploys with the new pipeline.
+
+Version 2, and changing the folders on your computer, need Chrome or Edge.
+
 ## What you need
 
 1. Your frontend folder and your backend folder on your computer.

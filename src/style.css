@@ -10,6 +10,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); min-height: 100vh; display: flex; flex-direction: column; }
 .top, main, footer { width: 100%; max-width: 800px; margin: 0 auto; padding: 0 20px; }
 .top { padding-top: 24px; }
@@ -75,5 +76,16 @@ details[open] summary { margin-bottom: 14px; }
 .jobs li.bad::before { content: '✕'; border: 0; font-weight: 800; line-height: 14px; font-size: 15px; }
 @keyframes turn { to { transform: rotate(1turn); } }
 .link { font-size: 1.1rem; font-weight: 650; overflow-wrap: anywhere; }
+.stack.tight { gap: 8px; }
+.card.choice { grid-template-columns: auto 1fr; gap: 14px; cursor: pointer; }
+.card.choice input { width: 20px; height: 20px; margin: 3px 0 0; accent-color: var(--main); }
+.card.choice:has(input:checked) { border-color: var(--main); box-shadow: 0 0 0 1px var(--main); }
+.bill-photo { max-width: 100%; max-height: 420px; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; justify-self: start; }
+.raw { white-space: pre-wrap; font-size: .85rem; background: var(--field); border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; margin: 0; max-height: 260px; overflow: auto; }
+.change { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
+.change:first-child { border-top: 0; padding-top: 0; }
+.link-button { background: none; color: var(--main); padding: 0; font-weight: 500; text-decoration: underline; }
+.warn-text { color: var(--warn); }
+.row > .row { align-items: center; }
 @media (max-width: 640px) { .two { grid-template-columns: 1fr; } h1 { font-size: 1.55rem; } .steps li { font-size: .78rem; } }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 3s !important; transition: none !important; } }

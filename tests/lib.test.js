@@ -118,3 +118,46 @@ const r = createBrowserRouter(routes);`,
   for (const t of ['<BrowserRouter basename={x}>', "'https://new.lk/shop-api/api/x'", '"https://new.lk/shop-api/storage/"', '"https://new.lk/shop/login"', "=== 'new.lk' ? '/shop'", 'https://api.sms.com/api/send']) assert.ok(b.includes(t), `${t}\n${b}`);
   fs.rmSync(dir, { recursive: true });
 });
+
+test('shop details from a bill', async () => {
+  const { parseBill, findPhones } = await import('../src/lib/bill.js');
+  assert.deepEqual(findPhones('Tel: 011-2345678 / 077 123 4567, +94 71 234 5678 and 0112345678 again; bill 12345678901'), ['011-2345678', '077 123 4567', '+94 71 234 5678']);
+  const b = parseBill([
+    { text: 'අයිතිය : 12', height: 20 }, { text: 'B-2-3', height: 20 },
+    { text: 'නව වෙළඳසැල', height: 48 },
+    { text: 'අංක 5, ප්‍රධාන පාර, කුරුණෑගල', height: 22 },
+    { text: 'දුර : 037 222 3344  දිනය : 2026-12-23', height: 22 },
+    { text: 'වර්ගය මලු බර මිල එකතුව', height: 20 },
+  ]);
+  assert.deepEqual(b, { name: 'නව වෙළඳසැල', address: 'අංක 5, ප්‍රධාන පාර, කුරුණෑගල', phones: ['037 222 3344'] });
+  const e = parseBill([{ text: 'GREEN STORES' }, { text: 'No 12, Main Street, Kandy' }, { text: 'Kandy Road Tel: 0812345678' }, { text: 'Date 23/12/2026' }]);
+  assert.deepEqual(e, { name: 'GREEN STORES', address: 'No 12, Main Street, Kandy, Kandy Road', phones: ['0812345678'] });
+});
+
+test('old shop details in the code, and changing them', async () => {
+  const { guessOld, countIn, applyChanges, editable } = await import('../src/lib/bill.js');
+  const files = [
+    { path: 'src/config/shop.js', text: "export const SHOP_NAME = tr(\"පරණ කඩේ\");\nexport const SHOP_PHONE = '0112345678';" },
+    { path: 'src/Bill.jsx', text: '<div class="cb-address">${tr("පරණ ලිපිනය නගරය")}</div> <a>${SHOP_PHONE}</a> placeholder="0771234567" "0771234567" "0771234567"' },
+    { path: 'src/i18n.js', text: '"පරණ කඩේ": "Old Shop", "පරණ ලිපිනය නගරය": "Old address"' },
+    { path: 'package-lock.json', text: '"0112345678"' },
+  ];
+  const old = guessOld(files);
+  assert.equal(old.names[0].value, 'පරණ කඩේ');
+  assert.equal(old.addresses[0].value, 'පරණ ලිපිනය නගරය');
+  assert.equal(old.phones[0].value, '0112345678');
+  assert.equal(countIn(files, 'පරණ කඩේ'), 2);
+  assert.equal(countIn(files, '0112345678'), 1);
+  assert.equal(countIn(files, 'ab'), 0);
+  assert.deepEqual(applyChanges(files[0].text, [['පරණ කඩේ', 'නව කඩේ'], ['0112345678', '0372223344'], ['ab', 'x']]), {
+    text: "export const SHOP_NAME = tr(\"නව කඩේ\");\nexport const SHOP_PHONE = '0372223344';", changes: 2,
+  });
+  assert.deepEqual(['src/a.jsx', 'composer.lock', 'dist/a.js', 'public/x.min.js', '.env', 'storage/logs/x'].map(editable), [true, false, false, false, true, false]);
+});
+
+test('git commands point a folder at the new repository', async () => {
+  const { gitCommands } = await import('../src/lib/local.js');
+  const c = gitCommands('me/new-shop');
+  assert.match(c, /remote\.origin\.url https:\/\/github\.com\/me\/new-shop\.git/);
+  assert.ok(!/[|&;]|2>/.test(c), 'works the same in bash, cmd and PowerShell');
+});

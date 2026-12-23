@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https: blob: data:; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval'; worker-src 'self' blob: https://cdn.jsdelivr.net; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Put your frontend and Laravel or PHP backend on cPanel hosting, with an automatic GitHub pipeline.">
+  <meta name="description" content="Put your frontend and Laravel or PHP backend on cPanel hosting, with an automatic GitHub pipeline. Or copy the project for a new shop first.">
   <meta name="color-scheme" content="light dark">
   <title>cPanel Auto Deploy</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -20,6 +20,6 @@
     <div id="app"></div>
     <noscript>This page needs JavaScript.</noscript>
   </main>
-  <footer>This page does not save your passwords or token. The passwords go straight from your browser to your own GitHub repositories as encrypted secrets.</footer>
+  <footer>This page does not save your passwords or token. The passwords go straight from your browser to your own GitHub repositories as encrypted secrets. A bill photo is read in this browser and is not uploaded.</footer>
 </body>
 </html>
